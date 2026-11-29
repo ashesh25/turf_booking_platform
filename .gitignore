@@ -1,0 +1,15 @@
+.DS_Store
+.idea/
+.gradle/
+**/build/
+**/node_modules/
+**/.env
+**/.env.*
+!.env.example
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+android/local.properties
+android/app/google-services.json
+android/.kotlin/
+functions/lib/
