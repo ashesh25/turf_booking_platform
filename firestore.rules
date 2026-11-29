@@ -1,17 +1,40 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() { return signedIn() && role() == 'admin'; }
+
     match /users/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      allow create: if request.auth != null
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.role == 'player'
+        && request.resource.data.role in ['player', 'owner']
         && request.resource.data.status == 'active';
       // Role and status are managed by admins/server code only.
-      allow update: if request.auth != null
+      allow update: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.role == resource.data.role
         && request.resource.data.status == resource.data.status;
+    }
+
+    match /turfs/{turfId} {
+      allow read: if resource.data.status == 'active'
+        || (signedIn() && resource.data.ownerId == request.auth.uid)
+        || isAdmin();
+      // New listings wait for admin approval before players can see them.
+      allow create: if signedIn()
+        && role() in ['owner', 'admin']
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if (signedIn()
+          && resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.status == resource.data.status)
+        || isAdmin();
+      allow delete: if (signedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
     }
 
     match /{document=**} {

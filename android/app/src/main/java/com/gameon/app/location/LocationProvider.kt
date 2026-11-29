@@ -22,9 +22,11 @@ fun hasLocationPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
 
-/** Returns a readable "Area, City" label for the current position, or null if unavailable. */
+class CurrentPlace(val name: String?, val latitude: Double, val longitude: Double)
+
+/** Returns the current position with a readable "Area, City" label when geocoding works, or null if unavailable. */
 @SuppressLint("MissingPermission")
-suspend fun fetchCurrentPlaceName(context: Context): String? {
+suspend fun fetchCurrentPlace(context: Context): CurrentPlace? {
     if (!hasLocationPermission(context)) return null
 
     val client = LocationServices.getFusedLocationProviderClient(context)
@@ -36,7 +38,7 @@ suspend fun fetchCurrentPlaceName(context: Context): String? {
         continuation.invokeOnCancellation { cancellation.cancel() }
     } ?: return null
 
-    return withContext(Dispatchers.IO) {
+    val name = withContext(Dispatchers.IO) {
         runCatching {
             @Suppress("DEPRECATION")
             Geocoder(context, Locale.getDefault())
@@ -50,4 +52,5 @@ suspend fun fetchCurrentPlaceName(context: Context): String? {
                 }
         }.getOrNull()
     }
+    return CurrentPlace(name, location.latitude, location.longitude)
 }
