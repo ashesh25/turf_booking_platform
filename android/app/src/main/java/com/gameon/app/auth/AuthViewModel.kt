@@ -51,6 +51,12 @@ class AuthViewModel : ViewModel() {
     private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
     private var timerJob: Job? = null
 
+    fun signOut() {
+        timerJob?.cancel()
+        auth.signOut()
+        _state.value = AuthUiState()
+    }
+
     fun onPhoneChange(value: String) {
         _state.update { it.copy(phone = value.filter(Char::isDigit).take(PHONE_LENGTH), error = null) }
     }

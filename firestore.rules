@@ -1,17 +1,83 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isAdmin() { return signedIn() && role() == 'admin'; }
+    function slotKey(d) { return d.date + '_' + d.startTime.replace(':', ''); }
+    function turfOf(turfId) { return get(/databases/$(database)/documents/turfs/$(turfId)).data; }
+    function slotPath(turfId, key) { return /databases/$(database)/documents/turfs/$(turfId)/slots/$(key); }
+
     match /users/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      allow create: if request.auth != null
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.role == 'player'
+        && request.resource.data.role in ['player', 'owner']
         && request.resource.data.status == 'active';
       // Role and status are managed by admins/server code only.
-      allow update: if request.auth != null
+      allow update: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.role == resource.data.role
         && request.resource.data.status == resource.data.status;
+    }
+
+    match /turfs/{turfId} {
+      allow read: if resource.data.status == 'active'
+        || (signedIn() && resource.data.ownerId == request.auth.uid)
+        || isAdmin();
+      // New listings wait for admin approval before players can see them.
+      allow create: if signedIn()
+        && role() in ['owner', 'admin']
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if (signedIn()
+          && resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.status == resource.data.status)
+        || isAdmin();
+      allow delete: if (signedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
+
+      // One slot doc per booked slot. Creating an existing doc is rejected, so two players
+      // can never book the same slot even when their requests race.
+      match /slots/{slotId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.userId == request.auth.uid
+          && slotId == slotKey(request.resource.data)
+          && existsAfter(/databases/$(database)/documents/bookings/$(turfId + '_' + slotId));
+        allow delete: if signedIn()
+          && (resource.data.userId == request.auth.uid || turfOf(turfId).ownerId == request.auth.uid);
+      }
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid
+          || resource.data.ownerId == request.auth.uid
+          || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && bookingId == request.resource.data.turfId + '_' + slotKey(request.resource.data)
+        && turfOf(request.resource.data.turfId).status == 'active'
+        && turfOf(request.resource.data.turfId).ownerId == request.resource.data.ownerId
+        && request.resource.data.rate in turfOf(request.resource.data.turfId)
+          .get('priceOptions', [turfOf(request.resource.data.turfId).pricePerHour, turfOf(request.resource.data.turfId).weekendPricePerHour])
+        && existsAfter(slotPath(request.resource.data.turfId, slotKey(request.resource.data)));
+      // Players may only cancel their own booking.
+      allow update: if (signedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status in ['pending', 'confirmed']
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt']))
+        // The turf owner approves or declines a pending request.
+        || (signedIn()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status in ['confirmed', 'declined']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt']));
     }
 
     match /{document=**} {
