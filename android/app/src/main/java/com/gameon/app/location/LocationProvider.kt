@@ -1,4 +1,4 @@
-package com.turfbooking.app.location
+package com.gameon.app.location
 
 import android.Manifest
 import android.annotation.SuppressLint

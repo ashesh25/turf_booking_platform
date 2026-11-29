@@ -1,4 +1,4 @@
-package com.turfbooking.app.ui
+package com.gameon.app.ui
 
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,9 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import com.turfbooking.app.R
-import com.turfbooking.app.location.fetchCurrentPlaceName
-import com.turfbooking.app.location.hasLocationPermission
+import com.gameon.app.R
+import com.gameon.app.location.fetchCurrentPlaceName
+import com.gameon.app.location.hasLocationPermission
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
