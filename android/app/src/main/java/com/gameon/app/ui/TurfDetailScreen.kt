@@ -27,7 +27,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextDecoration
+import com.gameon.app.turf.BookingViewModel
+import com.gameon.app.turf.slotEnd
+import com.gameon.app.turf.slotPrice
+import com.gameon.app.turf.slotStarts
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.TextStyle
+import java.util.Locale
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,16 +67,51 @@ val turfPlaceholderBrush = Brush.verticalGradient(listOf(Color(0xFFF4A261), Colo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TurfDetailScreen(turf: Turf, distanceKm: Double?, onBack: () -> Unit) {
+fun TurfDetailScreen(
+    turf: Turf,
+    distanceKm: Double?,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    bookingViewModel: BookingViewModel,
+    onViewBookings: () -> Unit,
+    onBack: () -> Unit,
+) {
     BackHandler(onBack = onBack)
 
+    val today = remember { LocalDate.now() }
+    var date by remember { mutableStateOf(today) }
+    var selectedStart by remember { mutableStateOf<String?>(null) }
+    var booking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmed by remember { mutableStateOf<String?>(null) }
+    val booked by bookingViewModel.bookedStarts.collectAsState()
+    val starts = remember(turf) { slotStarts(turf) }
+
+    LaunchedEffect(turf.id, date) {
+        selectedStart = null
+        bookingViewModel.watchSlots(turf.id, date)
+    }
+    DisposableEffect(Unit) { onDispose { bookingViewModel.stopWatching() } }
+
+    // A slot someone else grabs while it's selected must not stay selected.
+    if (selectedStart != null && selectedStart in booked) selectedStart = null
+
+    if (confirmed != null) {
+        AlertDialog(
+            onDismissRequest = { confirmed = null },
+            title = { Text("Request sent") },
+            text = { Text("${confirmed!!}\n\nThe owner will approve or decline it. You'll get a notification.") },
+            confirmButton = { TextButton(onClick = { confirmed = null; onViewBookings() }) { Text("View bookings") } },
+            dismissButton = { TextButton(onClick = { confirmed = null }) { Text("Done") } },
+        )
+    }
     Surface(modifier = Modifier.fillMaxSize(), color = GameOnColors.Background) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 110.dp),
+                    .padding(bottom = 170.dp),
             ) {
                 if (turf.photos.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth().height(240.dp).background(turfPlaceholderBrush))
@@ -93,6 +148,73 @@ fun TurfDetailScreen(turf: Turf, distanceKm: Double?, onBack: () -> Unit) {
                         InfoRow("Slot length", "${turf.slotMinutes} min")
                     }
 
+                    Section("Book a slot") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items((0 until 14).map { today.plusDays(it.toLong()) }) { d ->
+                                    val sel = d == date
+                                    Column(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (sel) GameOnColors.Forest else GameOnColors.Surface)
+                                            .border(1.dp, if (sel) GameOnColors.Forest else GameOnColors.Border, RoundedCornerShape(14.dp))
+                                            .clickable { date = d }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                            color = if (sel) Color.White else GameOnColors.Muted,
+                                            fontSize = 12.sp,
+                                        )
+                                        Text(
+                                            d.dayOfMonth.toString(),
+                                            color = if (sel) Color.White else GameOnColors.Ink,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 18.sp,
+                                        )
+                                    }
+                                }
+                            }
+                            if (starts.isEmpty()) {
+                                Text("No slots available for this turf.", color = GameOnColors.Muted, fontSize = 13.sp)
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val now = LocalTime.now()
+                                starts.forEach { start ->
+                                    val past = date == today && !LocalTime.parse(start).isAfter(now)
+                                    val taken = start in booked
+                                    val enabled = !past && !taken
+                                    val sel = selectedStart == start
+                                    Text(
+                                        start,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                when {
+                                                    sel -> GameOnColors.Forest
+                                                    enabled -> GameOnColors.Surface
+                                                    else -> GameOnColors.Border.copy(alpha = 0.6f)
+                                                },
+                                            )
+                                            .border(1.dp, if (sel) GameOnColors.Forest else GameOnColors.Border, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = enabled) { selectedStart = start; error = null }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        color = when {
+                                            sel -> Color.White
+                                            enabled -> GameOnColors.Ink
+                                            else -> GameOnColors.Muted
+                                        },
+                                        textDecoration = if (taken) TextDecoration.LineThrough else null,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                            Text("Struck-through slots are already booked.", color = GameOnColors.Muted, fontSize = 11.sp)
+                        }
+                    }
+
                     if (turf.description.isNotBlank()) {
                         Section("About") { Text(turf.description, color = GameOnColors.Ink, fontSize = 14.sp, lineHeight = 20.sp) }
                     }
@@ -118,6 +240,24 @@ fun TurfDetailScreen(turf: Turf, distanceKm: Double?, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = GameOnColors.Ink)
             }
 
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(onClick = onToggleFavorite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove from saved" else "Save turf",
+                    tint = if (isFavorite) GameOnColors.Accent else GameOnColors.Ink,
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -127,15 +267,49 @@ fun TurfDetailScreen(turf: Turf, distanceKm: Double?, onBack: () -> Unit) {
                     .navigationBarsPadding()
                     .padding(16.dp),
             ) {
+                val start = selectedStart
+                if (error != null) {
+                    Text(error!!, color = GameOnColors.Accent, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                if (start != null) {
+                    Text(
+                        "${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} · $start – ${slotEnd(turf, start)} · ₹${slotPrice(turf, date)} (pay at venue)",
+                        color = GameOnColors.Ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(GameOnColors.Border),
+                        .background(if (start != null && !booking) GameOnColors.Forest else GameOnColors.Border)
+                        .clickable(enabled = start != null && !booking) {
+                            booking = true
+                            error = null
+                            bookingViewModel.book(turf, date, start!!) { err ->
+                                booking = false
+                                if (err == null) {
+                                    confirmed = "${turf.name}\n$date, $start – ${slotEnd(turf, start)}\nPay ₹${slotPrice(turf, date)} at the venue."
+                                    selectedStart = null
+                                } else {
+                                    error = err
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Booking opens soon", color = GameOnColors.Muted, fontWeight = FontWeight.Bold)
+                    Text(
+                        when {
+                            booking -> "Booking…"
+                            start == null -> "Select a slot"
+                            else -> "Confirm booking"
+                        },
+                        color = if (start != null && !booking) Color.White else GameOnColors.Muted,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }

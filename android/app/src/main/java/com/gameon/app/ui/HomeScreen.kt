@@ -1,6 +1,7 @@
 package com.gameon.app.ui
 
 import android.Manifest
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -13,8 +14,13 @@ import androidx.compose.ui.res.painterResource
 import com.gameon.app.R
 import com.gameon.app.location.fetchCurrentPlace
 import com.gameon.app.location.hasLocationPermission
+import com.gameon.app.turf.BookingNotifier
+import com.gameon.app.turf.BookingViewModel
 import com.gameon.app.turf.Turf
 import com.gameon.app.turf.TurfViewModel
+import com.gameon.app.turf.UserViewModel
+import com.google.firebase.auth.FirebaseAuth
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,7 +107,11 @@ private val navItems = listOf(
 )
 
 @Composable
-fun HomeScreen(turfViewModel: TurfViewModel = viewModel()) {
+fun HomeScreen(onSignOut: () -> Unit, turfViewModel: TurfViewModel = viewModel()) {
+    val userViewModel: UserViewModel = viewModel(key = FirebaseAuth.getInstance().currentUser?.uid)
+    val userState by userViewModel.state.collectAsState()
+    val bookingViewModel: BookingViewModel = viewModel(key = "bookings_" + FirebaseAuth.getInstance().currentUser?.uid)
+    val myBookings by bookingViewModel.bookings.collectAsState()
     var selectedNav by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -141,6 +151,16 @@ fun HomeScreen(turfViewModel: TurfViewModel = viewModel()) {
         }
     }
 
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        bookingViewModel.events.collect { message ->
+            BookingNotifier.show(context, message)
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (hasLocationPermission(context)) refreshLocation()
     }
@@ -159,13 +179,37 @@ fun HomeScreen(turfViewModel: TurfViewModel = viewModel()) {
 
     val selectedTurf = turfState.turfs.firstOrNull { it.id == selectedTurfId }
     if (selectedTurf != null) {
-        TurfDetailScreen(selectedTurf, distanceOf(selectedTurf), onBack = { selectedTurfId = null })
+        TurfDetailScreen(
+            selectedTurf,
+            distanceOf(selectedTurf),
+            isFavorite = selectedTurf.id in userState.favorites,
+            onToggleFavorite = { userViewModel.toggleFavorite(selectedTurf.id) },
+            bookingViewModel = bookingViewModel,
+            onViewBookings = { selectedTurfId = null; selectedNav = 1 },
+            onBack = { selectedTurfId = null },
+        )
         return
     }
 
+    val sportOptions = remember(turfState.turfs) { turfState.turfs.flatMap { it.sports }.distinct().sorted() }
+
     Surface(modifier = Modifier.fillMaxSize(), color = GameOnColors.Background) {
         Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
+            when (selectedNav) {
+                1 -> BookingsScreen(myBookings, bookingViewModel)
+                2 -> SavedScreen(
+                    turfs = turfState.turfs.filter { it.id in userState.favorites },
+                    distanceOf = ::distanceOf,
+                    onOpen = { selectedTurfId = it.id },
+                    onToggleFavorite = { userViewModel.toggleFavorite(it.id) },
+                )
+                3 -> ProfileScreen(
+                    user = userState,
+                    bookingsCount = myBookings.count { it.status == "confirmed" },
+                    onUpdateName = userViewModel::updateName,
+                    onSignOut = onSignOut,
+                )
+                else -> LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding(),
@@ -179,6 +223,7 @@ fun HomeScreen(turfViewModel: TurfViewModel = viewModel()) {
                         text = searchText,
                         onTextChange = { searchText = it },
                         sport = sportFilter,
+                        sportOptions = sportOptions,
                         onSportChange = { sportFilter = it },
                     )
                 }
@@ -194,9 +239,15 @@ fun HomeScreen(turfViewModel: TurfViewModel = viewModel()) {
                         )
                     }
                     else -> items(visibleTurfs, key = { it.id }) { turf ->
-                        TurfCard(turf, distanceOf(turf)) { selectedTurfId = turf.id }
+                        TurfCard(
+                            turf,
+                            distanceOf(turf),
+                            isFavorite = turf.id in userState.favorites,
+                            onToggleFavorite = { userViewModel.toggleFavorite(turf.id) },
+                        ) { selectedTurfId = turf.id }
                     }
                 }
+            }
             }
             BottomNav(
                 selected = selectedNav,
@@ -321,6 +372,7 @@ private fun SearchBar(
     text: String,
     onTextChange: (String) -> Unit,
     sport: String?,
+    sportOptions: List<String>,
     onSportChange: (String?) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -378,8 +430,6 @@ private fun SearchBar(
         }
     }
 }
-
-private val sportOptions = listOf("Football", "Cricket", "Badminton", "Tennis", "Basketball", "Pickleball")
 
 @Composable
 private fun SectionLabel(text: String) {
@@ -476,7 +526,13 @@ private fun StatusText(text: String) {
 }
 
 @Composable
-private fun TurfCard(turf: Turf, distanceKm: Double?, onClick: () -> Unit) {
+private fun TurfCard(
+    turf: Turf,
+    distanceKm: Double?,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .padding(bottom = 16.dp)
@@ -509,6 +565,23 @@ private fun TurfCard(turf: Turf, distanceKm: Double?, onClick: () -> Unit) {
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .clickable(onClick = onToggleFavorite),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove from saved" else "Save turf",
+                    modifier = Modifier.size(18.dp),
+                    tint = if (isFavorite) GameOnColors.Accent else GameOnColors.Ink,
                 )
             }
         }

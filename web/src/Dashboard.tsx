@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { collection, deleteDoc, doc, onSnapshot, query, updateDoc, where } from "firebase/firestore";
+import { collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { ref, deleteObject } from "firebase/storage";
-import { Building2, LogOut, MapPin, Menu, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Building2, CalendarCheck, LogOut, MapPin, Menu, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { db, storage } from "./firebase";
 import TurfForm from "./TurfForm";
 import type { Turf } from "./types";
@@ -14,7 +14,36 @@ interface Props {
   onSignOut: () => void;
 }
 
-type Tab = "turfs" | "approvals";
+type Tab = "turfs" | "bookings" | "approvals";
+
+interface BookingRow {
+  id: string;
+  turfId: string;
+  turfName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  price: number;
+  status: "pending" | "confirmed" | "declined" | "cancelled";
+}
+
+function useBookings(ownerId: string) {
+  const [rows, setRows] = useState<BookingRow[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    return onSnapshot(
+      query(collection(db, "bookings"), where("ownerId", "==", ownerId)),
+      (snap) =>
+        setRows(
+          snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }) as BookingRow)
+            .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime)),
+        ),
+      () => setError("Couldn’t load bookings. Check Firestore rules are deployed."),
+    );
+  }, [ownerId]);
+  return { rows, error };
+}
 
 function useTurfs(field: "ownerId" | "status", value: string, enabled = true) {
   const [turfs, setTurfs] = useState<Turf[] | null>(null);
@@ -46,8 +75,28 @@ export default function Dashboard({ uid, name, email, role, onSignOut }: Props) 
 
   const review = (turf: Turf, status: "active" | "rejected") => updateDoc(doc(db, "turfs", turf.id), { status });
 
+  const bookings = useBookings(uid);
+  const [bookingError, setBookingError] = useState("");
+  const pendingBookings = bookings.rows?.filter((b) => b.status === "pending") ?? [];
+
+  const decide = async (b: BookingRow, status: "confirmed" | "declined") => {
+    setBookingError("");
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, "bookings", b.id), { status, decidedAt: serverTimestamp() });
+      // Declining frees the slot so another player can book it.
+      if (status === "declined") {
+        batch.delete(doc(db, "turfs", b.turfId, "slots", `${b.date}_${b.startTime.replace(":", "")}`));
+      }
+      await batch.commit();
+    } catch (e) {
+      setBookingError(`Couldn’t update the booking (${(e as { code?: string }).code ?? "unknown"}).`);
+    }
+  };
+
   const nav: { id: Tab; label: string; icon: typeof Building2; badge?: number }[] = [
     { id: "turfs", label: "My turfs", icon: Building2 },
+    { id: "bookings", label: "Bookings", icon: CalendarCheck, badge: pendingBookings.length },
     ...(role === "admin"
       ? [{ id: "approvals" as Tab, label: "Approvals", icon: ShieldCheck, badge: pending.turfs?.length }]
       : []),
@@ -78,11 +127,35 @@ export default function Dashboard({ uid, name, email, role, onSignOut }: Props) 
       <main className="main-content">
         <header className="topbar">
           <button className="icon-button menu-button" aria-label="Toggle navigation" onClick={() => setMenuOpen(!menuOpen)}><Menu size={20} /></button>
-          <div className="breadcrumbs">Workspace <span>/</span> <strong>{tab === "turfs" ? "My turfs" : "Approvals"}</strong></div>
+          <div className="breadcrumbs">Workspace <span>/</span>           <strong>{tab === "turfs" ? "My turfs" : tab === "bookings" ? "Bookings" : "Approvals"}</strong></div>
         </header>
 
         <div className="page-wrap">
-          {tab === "turfs" ? (
+                    {tab === "bookings" ? (
+                      <>
+                        <section className="welcome-row"><div><h1>Bookings</h1><p>Approve or decline booking requests for your turfs. Players are notified of your decision.</p></div></section>
+                        {(bookings.error || bookingError) && <div className="auth-error">{bookings.error || bookingError}</div>}
+                        {bookings.rows === null && !bookings.error && <p className="muted">Loading…</p>}
+                        {bookings.rows?.length === 0 && <div className="empty"><CalendarCheck size={32} /><h3>No bookings yet</h3><p>Requests from players will show up here.</p></div>}
+                        <div className="booking-list">
+                          {bookings.rows?.map((b) => (
+                            <article className="booking-row" key={b.id}>
+                              <div>
+                                <h3>{b.turfName}</h3>
+                                <p className="muted">{b.date} · {b.startTime}–{b.endTime} · ₹{b.price} · pay at venue</p>
+                              </div>
+                              <span className={`badge badge-${b.status}`}>{b.status}</span>
+                              {b.status === "pending" && (
+                                <div className="turf-actions">
+                                  <button className="small-btn approve" onClick={() => decide(b, "confirmed")}>Approve</button>
+                                  <button className="small-btn danger" onClick={() => decide(b, "declined")}>Decline</button>
+                                </div>
+                              )}
+                            </article>
+                          ))}
+                        </div>
+                      </>
+                    ) : tab === "turfs" ? (
             <>
               <section className="welcome-row">
                 <div><h1>My turfs</h1><p>List your grounds and keep their details up to date.</p></div>

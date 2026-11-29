@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
             GameOnTheme {
                 val authViewModel: AuthViewModel = viewModel()
                 val authState by authViewModel.state.collectAsState()
-                if (authState.signedIn) HomeScreen() else LoginScreen(authViewModel)
+                if (authState.signedIn) HomeScreen(onSignOut = authViewModel::signOut) else LoginScreen(authViewModel)
             }
         }
     }

@@ -5,6 +5,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 
 data class Turf(
     val id: String,
+    val ownerId: String,
     val name: String,
     val description: String,
     val address: String,
@@ -36,6 +37,7 @@ fun DocumentSnapshot.toTurf(): Turf? {
     val price = getDouble("pricePerHour")?.toInt() ?: return null
     return Turf(
         id = id,
+        ownerId = getString("ownerId").orEmpty(),
         name = name,
         description = getString("description").orEmpty(),
         address = getString("address").orEmpty(),
