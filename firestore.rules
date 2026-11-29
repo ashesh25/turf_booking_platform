@@ -63,10 +63,8 @@ service cloud.firestore {
         && bookingId == request.resource.data.turfId + '_' + slotKey(request.resource.data)
         && turfOf(request.resource.data.turfId).status == 'active'
         && turfOf(request.resource.data.turfId).ownerId == request.resource.data.ownerId
-        && request.resource.data.rate in [
-          turfOf(request.resource.data.turfId).pricePerHour,
-          turfOf(request.resource.data.turfId).weekendPricePerHour
-        ]
+        && request.resource.data.rate in turfOf(request.resource.data.turfId)
+          .get('priceOptions', [turfOf(request.resource.data.turfId).pricePerHour, turfOf(request.resource.data.turfId).weekendPricePerHour])
         && existsAfter(slotPath(request.resource.data.turfId, slotKey(request.resource.data)));
       // Players may only cancel their own booking.
       allow update: if (signedIn()

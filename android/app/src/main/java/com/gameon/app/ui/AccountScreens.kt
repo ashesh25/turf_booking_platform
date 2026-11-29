@@ -187,7 +187,7 @@ fun BookingsScreen(bookings: List<Booking>, viewModel: BookingViewModel) {
                     Text(label, color = tone, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 }
                 Text("${b.date} · ${b.startTime} – ${b.endTime}", color = GameOnColors.Ink, fontSize = 14.sp)
-                Text("₹${b.price} · pay at venue · ID ${b.id.takeLast(8)}", color = GameOnColors.Muted, fontSize = 12.sp)
+                Text("₹${b.price} · ${listOf(b.sport, "pay at venue").filter { it.isNotBlank() }.joinToString(" · ")} · ID ${b.id.takeLast(8)}", color = GameOnColors.Muted, fontSize = 12.sp)
                 if (tab == 0) {
                     Text(
                         "Cancel booking",

@@ -215,7 +215,7 @@ fun HomeScreen(onSignOut: () -> Unit, turfViewModel: TurfViewModel = viewModel()
                     .statusBarsPadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
             ) {
-                item { TopBar() }
+                item { TopBar(onProfile = { selectedNav = 3 }) }
                 item { LocationRow(placeName ?: locationStatus, onClick = ::requestLocation) }
                 item { Headline() }
                 item {
@@ -259,7 +259,7 @@ fun HomeScreen(onSignOut: () -> Unit, turfViewModel: TurfViewModel = viewModel()
 }
 
 @Composable
-private fun TopBar() {
+private fun TopBar(onProfile: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -297,7 +297,8 @@ private fun TopBar() {
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(GameOnColors.Surface)
-                    .border(1.dp, GameOnColors.Border, CircleShape),
+                    .border(1.dp, GameOnColors.Border, CircleShape)
+                    .clickable(onClick = onProfile),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Outlined.Person, contentDescription = "Account", tint = GameOnColors.Ink)

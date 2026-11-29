@@ -3,6 +3,9 @@ package com.gameon.app.turf
 import android.location.Location
 import com.google.firebase.firestore.DocumentSnapshot
 
+/** Owner-defined price override. Blank sport means every sport; day is "all", "weekday" or "weekend". */
+data class PriceRule(val sport: String, val day: String, val from: String, val to: String, val pricePerHour: Int)
+
 data class Turf(
     val id: String,
     val ownerId: String,
@@ -20,6 +23,7 @@ data class Turf(
     val openTime: String,
     val closeTime: String,
     val slotMinutes: Int,
+    val pricing: List<PriceRule>,
 ) {
     fun distanceKmFrom(latitude: Double, longitude: Double): Double? {
         if (lat == null || lng == null) return null
@@ -52,5 +56,15 @@ fun DocumentSnapshot.toTurf(): Turf? {
         openTime = getString("openTime") ?: "06:00",
         closeTime = getString("closeTime") ?: "23:00",
         slotMinutes = getDouble("slotMinutes")?.toInt() ?: 60,
+        pricing = (get("pricing") as? List<*>).orEmpty().mapNotNull { raw ->
+            val m = raw as? Map<*, *> ?: return@mapNotNull null
+            PriceRule(
+                sport = m["sport"] as? String ?: "",
+                day = m["day"] as? String ?: "all",
+                from = m["from"] as? String ?: return@mapNotNull null,
+                to = m["to"] as? String ?: return@mapNotNull null,
+                pricePerHour = (m["pricePerHour"] as? Number)?.toInt() ?: return@mapNotNull null,
+            )
+        },
     )
 }

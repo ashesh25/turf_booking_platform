@@ -26,6 +26,7 @@ data class Booking(
     val startTime: String,
     val endTime: String,
     val price: Int,
+    val sport: String,
     val status: String,
 ) {
     val startsAt: LocalDateTime get() = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(startTime))
@@ -41,6 +42,7 @@ private fun DocumentSnapshot.toBooking(): Booking? {
         startTime = getString("startTime") ?: return null,
         endTime = getString("endTime") ?: return null,
         price = getDouble("price")?.toInt() ?: 0,
+        sport = getString("sport").orEmpty(),
         status = getString("status").orEmpty(),
     )
 }
@@ -60,10 +62,22 @@ fun slotStarts(turf: Turf): List<String> {
 
 fun slotEnd(turf: Turf, start: String): String = LocalTime.parse(start).plusMinutes(turf.slotMinutes.toLong()).format(TIME_FMT)
 
-fun hourlyRate(turf: Turf, date: LocalDate): Int =
-    if (date.dayOfWeek.value >= 6) turf.weekendPricePerHour else turf.pricePerHour
+/** Picks the most specific matching rule (sport match beats day match); falls back to the turf's base rates. */
+fun hourlyRate(turf: Turf, date: LocalDate, sport: String, start: String): Int {
+    val weekend = date.dayOfWeek.value >= 6
+    val t = LocalTime.parse(start)
+    val best = turf.pricing
+        .filter { r ->
+            (r.sport.isBlank() || r.sport == sport) &&
+                (r.day == "all" || (r.day == "weekend") == weekend) &&
+                !t.isBefore(LocalTime.parse(r.from)) && t.isBefore(LocalTime.parse(r.to))
+        }
+        .maxByOrNull { (if (it.sport.isNotBlank()) 2 else 0) + (if (it.day != "all") 1 else 0) }
+    return best?.pricePerHour ?: if (weekend) turf.weekendPricePerHour else turf.pricePerHour
+}
 
-fun slotPrice(turf: Turf, date: LocalDate): Int = hourlyRate(turf, date) * turf.slotMinutes / 60
+fun slotPrice(turf: Turf, date: LocalDate, sport: String, start: String): Int =
+    hourlyRate(turf, date, sport, start) * turf.slotMinutes / 60
 
 val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -116,7 +130,7 @@ class BookingViewModel : ViewModel() {
     }
 
     /** Books atomically: the slot doc must not exist yet, so a race loses cleanly. Result is null on success, else a message. */
-    fun book(turf: Turf, date: LocalDate, start: String, onResult: (String?) -> Unit) {
+    fun book(turf: Turf, date: LocalDate, start: String, sport: String, onResult: (String?) -> Unit) {
         val user = uid ?: return onResult("Please sign in again.")
         val key = "${date}_${start.replace(":", "")}"
         val slotRef = db.collection("turfs").document(turf.id).collection("slots").document(key)
@@ -135,8 +149,9 @@ class BookingViewModel : ViewModel() {
                     "date" to date.toString(),
                     "startTime" to start,
                     "endTime" to end,
-                    "rate" to hourlyRate(turf, date),
-                    "price" to slotPrice(turf, date),
+                    "sport" to sport,
+                    "rate" to hourlyRate(turf, date, sport, start),
+                    "price" to slotPrice(turf, date, sport, start),
                     "status" to "pending",
                     "payment" to "pay_at_venue",
                     "createdAt" to FieldValue.serverTimestamp(),

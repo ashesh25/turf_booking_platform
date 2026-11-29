@@ -24,6 +24,7 @@ interface BookingRow {
   startTime: string;
   endTime: string;
   price: number;
+  sport?: string;
   status: "pending" | "confirmed" | "declined" | "cancelled";
 }
 
@@ -142,7 +143,7 @@ export default function Dashboard({ uid, name, email, role, onSignOut }: Props) 
                             <article className="booking-row" key={b.id}>
                               <div>
                                 <h3>{b.turfName}</h3>
-                                <p className="muted">{b.date} · {b.startTime}–{b.endTime} · ₹{b.price} · pay at venue</p>
+                                <p className="muted">{b.date} · {b.startTime}–{b.endTime}{b.sport ? ` · ${b.sport}` : ""} · ₹{b.price} · pay at venue</p>
                               </div>
                               <span className={`badge badge-${b.status}`}>{b.status}</span>
                               {b.status === "pending" && (

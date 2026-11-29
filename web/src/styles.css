@@ -54,3 +54,4 @@
 .booking-list{display:grid;gap:12px}
 .booking-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between;background:#fff;border:1px solid #e5e7e0;border-radius:14px;padding:14px 18px}
 .booking-row h3{margin:0 0 4px}.booking-row .badge{position:static;border:1px solid currentColor}
+.rule-row{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1fr auto;gap:8px;align-items:center;margin-bottom:8px}@media(max-width:700px){.rule-row{grid-template-columns:1fr 1fr}}

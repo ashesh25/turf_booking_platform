@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import com.gameon.app.turf.BookingViewModel
 import com.gameon.app.turf.slotEnd
@@ -81,6 +82,7 @@ fun TurfDetailScreen(
     val today = remember { LocalDate.now() }
     var date by remember { mutableStateOf(today) }
     var selectedStart by remember { mutableStateOf<String?>(null) }
+    var sport by remember(turf.id) { mutableStateOf(turf.sports.firstOrNull().orEmpty()) }
     var booking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmed by remember { mutableStateOf<String?>(null) }
@@ -144,12 +146,39 @@ fun TurfDetailScreen(
                     InfoCard {
                         InfoRow("Price", "₹${turf.pricePerHour}/hr (weekdays)")
                         InfoRow("Weekends", "₹${turf.weekendPricePerHour}/hr")
+                        turf.pricing.forEach { r ->
+                            InfoRow(
+                                listOf(r.sport.ifBlank { "All sports" }, if (r.day == "all") "" else r.day.replaceFirstChar { it.uppercase() }, "${r.from}–${r.to}")
+                                    .filter { it.isNotEmpty() }.joinToString(" · "),
+                                "₹${r.pricePerHour}/hr",
+                            )
+                        }
                         InfoRow("Open", "${turf.openTime} – ${turf.closeTime}")
                         InfoRow("Slot length", "${turf.slotMinutes} min")
                     }
 
                     Section("Book a slot") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (turf.sports.isNotEmpty()) {
+                                Text("Choose your game", color = GameOnColors.Muted, fontSize = 12.sp)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    turf.sports.forEach { s ->
+                                        val sel = s == sport
+                                        Text(
+                                            s,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (sel) GameOnColors.Forest else GameOnColors.Surface)
+                                                .border(1.dp, if (sel) GameOnColors.Forest else GameOnColors.Border, RoundedCornerShape(50))
+                                                .clickable { sport = s }
+                                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            color = if (sel) Color.White else GameOnColors.Ink,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                        )
+                                    }
+                                }
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items((0 until 14).map { today.plusDays(it.toLong()) }) { d ->
                                     val sel = d == date
@@ -187,7 +216,8 @@ fun TurfDetailScreen(
                                     val enabled = !past && !taken
                                     val sel = selectedStart == start
                                     Text(
-                                        start,
+                                        "$start\n₹${slotPrice(turf, date, sport, start)}",
+                                        textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(
@@ -273,7 +303,7 @@ fun TurfDetailScreen(
                 }
                 if (start != null) {
                     Text(
-                        "${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} · $start – ${slotEnd(turf, start)} · ₹${slotPrice(turf, date)} (pay at venue)",
+                        "${date.dayOfMonth} ${date.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} · $start – ${slotEnd(turf, start)} · $sport · ₹${slotPrice(turf, date, sport, start)} (pay at venue)",
                         color = GameOnColors.Ink,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -289,10 +319,10 @@ fun TurfDetailScreen(
                         .clickable(enabled = start != null && !booking) {
                             booking = true
                             error = null
-                            bookingViewModel.book(turf, date, start!!) { err ->
+                            bookingViewModel.book(turf, date, start!!, sport) { err ->
                                 booking = false
                                 if (err == null) {
-                                    confirmed = "${turf.name}\n$date, $start – ${slotEnd(turf, start)}\nPay ₹${slotPrice(turf, date)} at the venue."
+                                                                confirmed = "${turf.name} · $sport\n$date, $start – ${slotEnd(turf, start)}\nPay ₹${slotPrice(turf, date, sport, start)} at the venue."
                                     selectedStart = null
                                 } else {
                                     error = err

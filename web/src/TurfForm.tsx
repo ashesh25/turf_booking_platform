@@ -3,7 +3,7 @@ import { collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { LocateFixed, X } from "lucide-react";
 import { db, storage } from "./firebase";
-import { AMENITIES, SPORTS, type Turf } from "./types";
+import { AMENITIES, SPORTS, type PriceRule, type Turf } from "./types";
 
 const MAX_PHOTOS = 6;
 
@@ -33,6 +33,10 @@ export default function TurfForm({ ownerId, ownerName, existing, onClose }: Prop
   const [openTime, setOpenTime] = useState(existing?.openTime ?? "06:00");
   const [closeTime, setCloseTime] = useState(existing?.closeTime ?? "23:00");
   const [slotMinutes, setSlotMinutes] = useState(existing?.slotMinutes ?? 60);
+  const [rules, setRules] = useState<PriceRule[]>(existing?.pricing ?? []);
+
+  const updateRule = (i: number, patch: Partial<PriceRule>) =>
+    setRules((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const [photos, setPhotos] = useState<string[]>(existing?.photos ?? []);
   const [removed, setRemoved] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -87,6 +91,10 @@ export default function TurfForm({ ownerId, ownerName, existing, onClose }: Prop
     if (!(pricePerHour > 0)) return setError("Enter a valid price per hour.");
     if (openTime >= closeTime) return setError("Closing time must be after opening time.");
     if (!sports.length) return setError("Select at least one sport.");
+    for (const r of rules) {
+      if (!(r.pricePerHour > 0)) return setError("Every custom price needs a price above 0.");
+      if (r.from >= r.to) return setError("In custom pricing, the end time must be after the start time.");
+    }
 
     setSaving(true);
     try {
@@ -104,6 +112,9 @@ export default function TurfForm({ ownerId, ownerName, existing, onClose }: Prop
         photos,
         pricePerHour,
         weekendPricePerHour: weekend,
+        pricing: rules,
+        // Security rules check a booking's rate against this flat list.
+        priceOptions: [...new Set([pricePerHour, weekend, ...rules.map((r) => r.pricePerHour)])],
         openTime,
         closeTime,
         slotMinutes,
@@ -160,6 +171,26 @@ export default function TurfForm({ ownerId, ownerName, existing, onClose }: Prop
           <label>Price / hour (₹)<input type="number" min="1" value={price} onChange={(e) => setPrice(e.target.value)} required /></label>
           <label>Weekend price / hour (₹)<input type="number" min="1" value={weekendPrice} onChange={(e) => setWeekendPrice(e.target.value)} placeholder="Same as weekday" /></label>
         </div>
+        <fieldset><legend>Custom pricing (optional)</legend>
+          <p className="muted">Override the base price for a sport or time window, e.g. evening peak hours or cricket only. The most specific match wins.</p>
+          {rules.map((r, i) => (
+            <div className="rule-row" key={i}>
+              <select value={r.sport} onChange={(e) => updateRule(i, { sport: e.target.value })}>
+                <option value="">All sports</option>
+                {sports.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <select value={r.day} onChange={(e) => updateRule(i, { day: e.target.value as PriceRule["day"] })}>
+                <option value="all">Every day</option><option value="weekday">Weekdays</option><option value="weekend">Weekends</option>
+              </select>
+              <input type="time" value={r.from} onChange={(e) => updateRule(i, { from: e.target.value })} aria-label="From" />
+              <input type="time" value={r.to} onChange={(e) => updateRule(i, { to: e.target.value })} aria-label="To" />
+              <input type="number" min="1" placeholder="₹ / hr" value={r.pricePerHour || ""} onChange={(e) => updateRule(i, { pricePerHour: Number(e.target.value) })} aria-label="Price per hour" />
+              <button type="button" className="icon-button" onClick={() => setRules(rules.filter((_, idx) => idx !== i))} aria-label="Remove rule"><X size={16} /></button>
+            </div>
+          ))}
+          <button type="button" className="auth-secondary" onClick={() => setRules([...rules, { sport: "", day: "all", from: "18:00", to: "22:00", pricePerHour: 0 }])}>+ Add pricing rule</button>
+        </fieldset>
+
         <div className="form-row">
           <label>Opens<input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} required /></label>
           <label>Closes<input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} required /></label>

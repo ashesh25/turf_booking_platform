@@ -18,7 +18,17 @@ export interface Turf {
   openTime: string;
   closeTime: string;
   slotMinutes: number;
+  pricing?: PriceRule[];
   status: TurfStatus;
+}
+
+// Overrides the base rate. Empty sport means all sports.
+export interface PriceRule {
+  sport: string;
+  day: "all" | "weekday" | "weekend";
+  from: string;
+  to: string;
+  pricePerHour: number;
 }
 
 export const SPORTS = ["Football", "Cricket", "Badminton", "Tennis", "Basketball", "Pickleball"];
