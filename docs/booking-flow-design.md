@@ -7,6 +7,12 @@ This document describes how a booking request moves through GameOn. GameOn coord
 
 ## At a glance
 
+### Architecture image
+
+![GameOn high-level booking architecture](assets/booking-architecture.png)
+
+### Editable flow diagram
+
 ```mermaid
 flowchart LR
     player[Player]
