@@ -11,26 +11,25 @@ This document records the currently agreed product logic. GameOn coordinates boo
 ```mermaid
 flowchart LR
     player[Player]
-    app[GameOn app]
+    app[User App]
     server[Backend server]
     db[(Database)]
     agent[GameOn agent]
-    portal[Admin portal]
+    portal[Admin App / Portal]
     venue[Venue owner]
     pay[Venue payment link or GPay]
 
     player -->|Search and request 30-minute slot| app
-    app -->|Create booking attempt| server
+    app <-->|Booking requests, evidence, and decisions| server
     server <-->|Unique venue-timeslot lock; 30-minute expiry| db
     server -->|Payment link active for 30 minutes| app
     player -->|Pays venue directly| pay
     player -->|GPay screenshot| app
-    app -->|Evidence and booking details| server
-    server -->|Recorded case for authorized agents| portal
+    server <-->|Case queue, verification, and admin actions| portal
     agent -->|Manual verification call, up to 3 attempts| venue
-    agent -->|Verification, dispute, refund/credit outcome| portal
-    portal -->|Audited booking and case updates| db
-    app -->|Booking decision| player
+    agent -->|Works through| portal
+    server -->|Booking decision| app
+    app -->|Displays booking decision| player
     server -->|SMS if decision unread after 4 hours| player
 
     classDef gameon fill:#eeedff,stroke:#6257d9,color:#29245f
@@ -41,14 +40,17 @@ flowchart LR
 
 Payment goes directly to the venue, not to GameOn. The diagram shows the agreed GPay/manual-agent path; the exact payment-link settlement integration is still to be specified.
 
+The User App and Admin App/Portal communicate with the backend. The backend is the intermediary for application data and is responsible for database reads and writes; neither app connects directly to the database.
+
 ## Booking journey
 
 ```mermaid
 sequenceDiagram
     actor Player
-    participant App as GameOn app
+    participant App as User App
     participant Server as Backend server
     participant DB as Database
+    participant Admin as Admin App/Portal
     participant Agent as GameOn agent
     actor Venue as Venue owner
 
@@ -60,10 +62,14 @@ sequenceDiagram
     opt Player pays via GPay
         Player->>App: Submit payment screenshot
         App->>Server: Save evidence with booking
-        Server->>Agent: Add case to authorized-agent queue
+        Server-->>Admin: Add case to authorized-agent queue
+        Admin-->>Server: Request case details
+        Server-->>Admin: Return authorized case details
         Agent->>Venue: Call to verify payment (up to 3 attempts)
         Venue-->>Agent: Confirm or deny payment
-        Agent->>Server: Record verification and case outcome
+        Agent->>Admin: Submit verification and case outcome
+        Admin->>Server: Submit authorized case update
+        Server->>DB: Save verification and case outcome
     end
     Note over Server,DB: Hold and payment link expire 30 minutes after booking; screenshot submission does not extend the hold.
     alt Payment verified while slot remains held
@@ -72,10 +78,14 @@ sequenceDiagram
     else Payment verified after expiry and slot is taken
         Agent->>Venue: Arrange an alternate slot or refund
         opt Refund is not completed
-            Agent->>DB: Record credit for the next booking
+            Agent->>Admin: Record credit for the next booking
+            Admin->>Server: Submit credit record
+            Server->>DB: Save credit record
         end
     else Venue cannot be reached after 3 attempts
-        Agent->>DB: Mark booking not booked and record attempts
+        Agent->>Admin: Mark booking not booked and record attempts
+        Admin->>Server: Submit not-booked outcome
+        Server->>DB: Save outcome and contact attempts
         Server-->>App: Offer retry later or another ground
     end
 ```
@@ -131,9 +141,9 @@ Keep booking status and payment/dispute status distinct, with an auditable recor
 
 | Component | Responsibility |
 | --- | --- |
-| Player app | Search and request slots, show payment-link expiry, collect GPay screenshot, and show booking decisions. |
-| Backend server | Enforce unique slot holds and expiry; store booking/payment state; send the four-hour SMS fallback. |
-| Admin portal | Let authorized agents add grounds, review evidence, record contact attempts, resolve disputes, and track refund/credit outcomes. |
+| User App | Search and request slots, show payment-link expiry, collect GPay screenshot, and show booking decisions; communicates with the backend, not the database. |
+| Backend server | Serve both apps; enforce unique slot holds and expiry; perform database reads/writes; store booking/payment state; send the four-hour SMS fallback. |
+| Admin App/Portal | Communicates with the backend to let authorized agents add grounds, review evidence, record contact attempts, resolve disputes, and track refund/credit outcomes; does not connect directly to the database. |
 | GameOn agent | Manually call the venue for GPay verification, up to three attempts; coordinate alternate slots/refunds and record the result. |
 | Database | Store venues, unique slot keys, booking attempts, price snapshots, evidence, cases, and audit history. |
 | Venue owner | Receive payment directly and verify receipt when contacted by an agent. |

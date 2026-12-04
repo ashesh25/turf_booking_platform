@@ -62,6 +62,8 @@ Reviews, favorites, chat, loyalty programs, coupons, tournaments, team managemen
 | Monitoring | Firebase Crashlytics and Analytics | Crash reporting and product insights |
 | Design | Figma | Prototypes, design components, and handoff |
 
+The User App and Admin App/Portal communicate with the backend. The backend mediates application data access and performs database reads and writes; neither app connects directly to the database.
+
 This is a starting recommendation, not an irreversible commitment. If iOS is needed soon, evaluate Flutter before mobile implementation begins. Confirm direct-payment policies, GameOn's revenue model, and legal requirements for the launch region before implementation.
 
 ## 4. Core Booking And Payment Rules
