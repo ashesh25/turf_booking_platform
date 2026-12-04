@@ -1,17 +1,12 @@
 # Booking Flow Design
 
-**Status:** Proposed  
-**Scope:** Player booking, venue approval, and direct-to-venue payment
+**Status:** Product logic draft; implementation of this flow has not started
 
-This document describes how a booking request moves through GameOn. GameOn coordinates the booking and records payment evidence, but the player pays the venue directly. GameOn does not collect, hold, or transfer payment funds.
+**Scope:** Player booking, direct-to-venue payment, manual GPay verification, and agent-managed disputes
+
+This document records the currently agreed product logic. GameOn coordinates booking support and records payment evidence, but the player pays the venue directly. GameOn does not collect, hold, or transfer payment funds.
 
 ## At a glance
-
-### Architecture image
-
-![GameOn high-level booking architecture](assets/booking-architecture.png)
-
-### Editable flow diagram
 
 ```mermaid
 flowchart LR
@@ -19,28 +14,32 @@ flowchart LR
     app[GameOn app]
     server[Backend server]
     db[(Database)]
-    wa[WhatsApp Cloud API]
-    admin[Venue admin]
-    qr[Venue QR or UPI]
+    agent[GameOn agent]
+    portal[Admin portal]
+    venue[Venue owner]
+    pay[Venue payment link or GPay]
 
-    player -->|Search and request a slot| app
-    app <-->|Request status and updates| server
-    server <-->|Booking, slot hold, and evidence| db
-    server <-->|Approval request and admin replies| wa
-    wa <-->|WhatsApp messages| admin
-    app -->|Show venue payment details| player
-    player -.->|Pays directly; outside GameOn| qr
-    qr -.->|Funds go to venue| admin
-    app -->|Screenshot and UTR| server
-    server -->|Payment confirmation request and evidence| wa
+    player -->|Search and request 30-minute slot| app
+    app -->|Create booking attempt| server
+    server <-->|Unique venue-timeslot lock; 30-minute expiry| db
+    server -->|Payment link active for 30 minutes| app
+    player -->|Pays venue directly| pay
+    player -->|GPay screenshot| app
+    app -->|Evidence and booking details| server
+    server -->|Recorded case for authorized agents| portal
+    agent -->|Manual verification call, up to 3 attempts| venue
+    agent -->|Verification, dispute, refund/credit outcome| portal
+    portal -->|Audited booking and case updates| db
+    app -->|Booking decision| player
+    server -->|SMS if decision unread after 4 hours| player
 
     classDef gameon fill:#eeedff,stroke:#6257d9,color:#29245f
     classDef external fill:#e2f5ef,stroke:#26806b,color:#124d40
-    class app,server,db gameon
-    class player,wa,admin,qr external
+    class app,server,db,agent,portal gameon
+    class player,venue,pay external
 ```
 
-The dashed arrows represent payment outside GameOn. The app displays the venue's payment details; the player sends money to the venue, not to GameOn.
+Payment goes directly to the venue, not to GameOn. The diagram shows the agreed GPay/manual-agent path; the exact payment-link settlement integration is still to be specified.
 
 ## Booking journey
 
@@ -50,100 +49,102 @@ sequenceDiagram
     participant App as GameOn app
     participant Server as Backend server
     participant DB as Database
-    participant WA as WhatsApp Cloud API
-    actor Admin as Venue admin
-    participant Venue as Venue QR / UPI
+    participant Agent as GameOn agent
+    actor Venue as Venue owner
 
-    Player->>App: Search and request a slot
-    App->>Server: Submit booking request
-    Server->>DB: Save request and place short-lived slot hold
-    Server->>WA: Ask venue admin to approve or decline
-    WA->>Admin: Deliver booking request
-    Admin->>WA: Reply Yes or No
-    WA->>Server: Deliver admin reply
-    Server->>DB: Record reply and update booking
-    Server-->>App: Send booking status
-
-    alt Admin approves
-        App-->>Player: Show venue QR / UPI details
-        Player->>Venue: Pay venue directly, outside GameOn
-        Player->>App: Upload payment screenshot and enter UTR
-        App->>Server: Submit screenshot and UTR
-        Server->>DB: Store evidence with booking
-        Server->>WA: Forward evidence and request payment confirmation
-        WA->>Admin: Deliver evidence and confirmation request
-        Admin->>WA: Confirm payment received or not received
-        WA->>Server: Deliver admin confirmation
-        Server->>DB: Record confirmation and update booking
-        alt Payment received
-            Server-->>App: Confirm booking
-            Server-->>WA: Send confirmation to venue admin
-        else Payment not received
-            Server->>DB: Mark payment rejected and release slot
-            Server-->>App: Ask player to retry or contact support
+    Player->>App: Select venue and 30-minute timeslot
+    App->>Server: Create booking attempt
+    Server->>DB: Reserve unique venue-timeslot for 30 minutes
+    Server-->>App: Payment link and expiry time
+    Player->>Venue: Pay venue directly (link or GPay)
+    opt Player pays via GPay
+        Player->>App: Submit payment screenshot
+        App->>Server: Save evidence with booking
+        Server->>Agent: Add case to authorized-agent queue
+        Agent->>Venue: Call to verify payment (up to 3 attempts)
+        Venue-->>Agent: Confirm or deny payment
+        Agent->>Server: Record verification and case outcome
+    end
+    Note over Server,DB: Hold and payment link expire 30 minutes after booking; screenshot submission does not extend the hold.
+    alt Payment verified while slot remains held
+        Server->>DB: Record booking/payment decision
+        Server-->>App: Notify player of decision
+    else Payment verified after expiry and slot is taken
+        Agent->>Venue: Arrange an alternate slot or refund
+        opt Refund is not completed
+            Agent->>DB: Record credit for the next booking
         end
-    else Admin declines
-        Server->>DB: Record decline and release slot
-        Server-->>App: Tell player the request was declined
+    else Venue cannot be reached after 3 attempts
+        Agent->>DB: Mark booking not booked and record attempts
+        Server-->>App: Offer retry later or another ground
     end
 ```
 
 ## Requirements
 
-### Slot request and venue decision
+### Slot and payment window
 
-1. The player searches for a venue and requests an available slot in the app.
-2. The backend validates availability, saves the request, and briefly holds the slot while awaiting the venue's response.
-3. The backend sends the request to the venue admin through the WhatsApp Cloud API.
-4. The admin replies **Yes** or **No** on WhatsApp. The Cloud API delivers the reply to the backend, which records it and updates the player's app.
-5. On **No**, the backend records the decline, releases the slot, and notifies the player. On **Yes**, the app shows the venue's QR/UPI payment details.
+1. A venue and each 30-minute timeslot have a unique slot key (`venueId + timeslot`). A booking attempt has its own identifier so a later attempt can be distinguished from an earlier one.
+2. When a booking is created, the slot is held for 30 minutes and its payment link is available for 30 minutes. Both expire 30 minutes after booking creation.
+3. Expiry releases the slot even if the player submitted a GPay screenshot before the deadline and an agent has not yet verified it.
+4. Slot availability is determined by the unique venue-timeslot key, not by a client-side availability check alone.
 
-### Direct payment and confirmation
+### Direct payment and manual verification
 
-1. The player pays the venue directly, outside GameOn, using the displayed QR/UPI details.
-2. The player uploads a payment screenshot and enters the UTR number in the app.
-3. The backend saves both items against the booking, then forwards them to the venue admin on WhatsApp and asks the admin to confirm whether payment was received.
-4. The admin's confirmation is the signal that finalizes the booking. A screenshot or UTR by itself must not confirm a booking.
-5. When the admin confirms receipt, the backend records the reply and confirms the booking to the player and venue.
-6. If the admin says payment was not received, the backend records **Payment rejected**, releases the slot, and tells the player to retry or contact support.
+1. Players pay the venue directly. GameOn never collects or transfers the funds.
+2. For a direct GPay payment, the player submits a screenshot in the app. A GameOn agent calls the venue to verify the payment; the screenshot alone is not proof of receipt.
+3. The agent records the evidence, verification result, and contact attempts. The agent makes up to three attempts to reach the venue.
+4. If the venue cannot be reached after three attempts, mark the booking **Not booked** and tell the player they can try again later or choose another ground.
+5. If payment is verified after the original hold expires and another player has taken the slot, the agent looks for an alternate slot. If none is available, the venue refunds the player.
+6. GameOn coordinates and records a refund; the venue sends the money. If the refund is not completed, the agent ensures the paid amount is credited against the player's next booking.
+7. An unread/unacknowledged booking decision in the app triggers an SMS after four hours.
+
+### Price, owner identity, and admin operations
+
+- GameOn contacts venue owners monthly to check for price changes. New prices apply to new bookings only; the price is fixed at booking creation.
+- Owner authentication is associated with a client ID. The current process supports one mobile number per account. A future form will let an owner declare multiple associated numbers; that flow is not yet defined.
+- Authorized GameOn agents use the admin portal to add grounds and handle booking, payment, and dispute cases.
 
 ### Payment boundary and evidence
 
 - GameOn must not collect, hold, route, or disburse the player's payment. Funds go directly to the venue.
-- GameOn cannot independently prove that a transfer occurred. Screenshots may be altered, and a UTR is a reference for investigation rather than proof of settlement.
-- Keep the screenshot, UTR, and venue admin's payment confirmation with the booking record so support can investigate disputes.
-- Restrict access to payment evidence to authorized roles and define retention and deletion rules before launch.
-- Process WhatsApp callbacks as server input: validate that callbacks are authentic, associate replies with the correct booking, and handle duplicate delivery without duplicating state transitions.
+- Record booking/payment evidence, agent contact attempts, decisions, disputes, and refund or next-booking credit outcomes.
+- Restrict access to payment screenshots and dispute records to authorized GameOn agents.
+- The evidence retention duration still needs to be defined.
 
 ## Booking states
 
 | State | Meaning | Slot handling |
 | --- | --- | --- |
-| `REQUESTED` | Request saved and sent to the venue; awaiting a Yes/No response. | Held temporarily. |
-| `PAYMENT_PENDING` | Venue approved; player can pay the venue and submit evidence. | Hold remains subject to its configured expiry. |
-| `PAYMENT_SUBMITTED` | Screenshot and UTR were received; awaiting venue confirmation. | Not confirmed until the venue replies. |
-| `CONFIRMED` | Venue admin confirmed payment received. | Booking is confirmed. |
-| `VENUE_DECLINED` | Venue admin replied No. | Released. |
-| `PAYMENT_REJECTED` | Venue admin said payment was not received. | Released; player is told to retry or contact support. |
-| `EXPIRED` | The configured hold deadline passed before confirmation. | Released. |
+| `PAYMENT_PENDING` | Booking created; payment link is active and the player may pay the venue. | Held for 30 minutes from booking creation. |
+| `PAYMENT_EVIDENCE_SUBMITTED` | Player uploaded a GPay screenshot; agent verification is pending. | Hold is not extended; it expires at the original 30-minute deadline. |
+| `CONFIRMED` | Payment/booking decision is confirmed while the slot is still held. | Booked. |
+| `NOT_BOOKED` | Venue could not be reached after three attempts. | Released; player may retry later or choose another ground. |
+| `EXPIRED` | The 30-minute payment/hold deadline passed. | Released, even if evidence is awaiting review. |
+| `ALTERNATE_SLOT_PENDING` | Payment was verified after expiry and the original slot was taken. | Original slot remains released; agent looks for an alternate. |
+| `REFUND_PENDING` | No alternate is available and the venue needs to refund the player. | Original slot remains released. |
+| `NEXT_BOOKING_CREDIT` | Refund was not completed; agent arranged credit for the paid amount against the next booking. | Original slot remains released. |
 
-Store payment evidence and booking status separately, with an auditable record of important transitions. The exact hold duration, expiry behavior after venue approval, and handling of a payment made after expiry still need to be agreed.
+Keep booking status and payment/dispute status distinct, with an auditable record of important transitions. The exact relationship between payment-link settlement and booking confirmation is still to be specified.
 
 ## Architecture responsibilities
 
 | Component | Responsibility |
 | --- | --- |
-| Player app | Search and request slots, show booking status and venue payment details, collect screenshot and UTR. |
-| Backend server | Enforce booking transitions and slot holds; communicate with WhatsApp; store evidence; confirm or reject bookings from the admin's reply. |
-| Database | Store venues, bookings, hold state, payment evidence, admin replies, and transition history. |
-| WhatsApp Cloud API | Carry booking requests and payment-confirmation messages between GameOn and venue admins. |
-| Venue admin | Approve or decline requests and confirm whether a direct payment was received. |
-| Venue QR / UPI | Receive payment directly from the player, outside GameOn. |
+| Player app | Search and request slots, show payment-link expiry, collect GPay screenshot, and show booking decisions. |
+| Backend server | Enforce unique slot holds and expiry; store booking/payment state; send the four-hour SMS fallback. |
+| Admin portal | Let authorized agents add grounds, review evidence, record contact attempts, resolve disputes, and track refund/credit outcomes. |
+| GameOn agent | Manually call the venue for GPay verification, up to three attempts; coordinate alternate slots/refunds and record the result. |
+| Database | Store venues, unique slot keys, booking attempts, price snapshots, evidence, cases, and audit history. |
+| Venue owner | Receive payment directly and verify receipt when contacted by an agent. |
+| Venue payment link / GPay | Send payment directly to the venue, outside GameOn. |
 
 ## Decisions still needed
 
-- How long a slot is held while awaiting the venue's response and while awaiting payment confirmation.
-- Whether venue approval extends the initial hold and what the app tells the player as expiry approaches.
-- What happens when a player pays after a hold expires or submits incomplete evidence.
-- Who handles cancellations, refunds, and payment disputes between the player and venue.
-- How long screenshots, UTRs, and WhatsApp confirmation records are retained, and who can access them.
+- How payment-link settlement is detected and how it finalizes a booking.
+- Whether a venue must approve a booking separately from confirming a direct GPay payment.
+- What happens if late payment is verified after expiry but the original timeslot is still available.
+- How long screenshots and dispute records are retained (access is limited to authorized GameOn agents).
+- The exact process and verification requirements for owners declaring multiple mobile numbers.
+- The cadence/timing of the three venue contact attempts.
+- Cancellation policy and other cases not covered by the late-payment/refund rules.
