@@ -1,7 +1,7 @@
 # Turf Booking Platform Plan
 
 Status: Draft  
-Last updated: 2026-11-28
+Last updated: 2026-12-04
 
 ## 1. Product Goal
 
@@ -13,7 +13,7 @@ Build an Android app that helps players find and book available turf slots, whil
 - The platform is a marketplace for independent turf owners, with multiple turfs potentially listed.
 - Android is the initial mobile platform; iOS is not currently planned.
 - Figma is the source of truth for screen designs and reusable UI components.
-- Revenue model, payment provider, and owner payout flow are not yet confirmed.
+- Players pay venues directly; GameOn does not collect or route funds. GameOn agents coordinate refunds and disputes, while the venue sends any refund.
 - Initial scope focuses on booking individual turf slots, not tournaments or team management.
 
 ## 2. Users And MVP Scope
@@ -57,33 +57,44 @@ Reviews, favorites, chat, loyalty programs, coupons, tournaments, team managemen
 | Images | Firebase Storage | Venue images with restricted upload access |
 | Push notifications | Firebase Cloud Messaging | Confirmations and booking updates |
 | Maps | Google Maps SDK and Places API | Location display and discovery; confirm API needs and costs |
-| Payments | Region-appropriate provider; Razorpay for India or Stripe where supported | Payment collection and server-verified status |
+| Payments | Venue payment link or direct GPay payment | Direct-to-venue payment; GPay screenshot cases are manually verified by GameOn agents; GameOn does not collect funds |
 | Owner/admin dashboard | React with a responsive web UI | Venue and operational management |
 | Monitoring | Firebase Crashlytics and Analytics | Crash reporting and product insights |
 | Design | Figma | Prototypes, design components, and handoff |
 
-This is a starting recommendation, not an irreversible commitment. If iOS is needed soon, evaluate Flutter before mobile implementation begins. Confirm payment provider, marketplace payout support, pricing, and legal requirements for the launch region before integration.
+The User App and Admin App/Portal communicate with the backend. The backend mediates application data access and performs database reads and writes; neither app connects directly to the database.
+
+This is a starting recommendation, not an irreversible commitment. If iOS is needed soon, evaluate Flutter before mobile implementation begins. Confirm direct-payment policies, GameOn's revenue model, and legal requirements for the launch region before implementation.
 
 ## 4. Core Booking And Payment Rules
 
-The server is responsible for availability and booking state. The app can show availability, but must not be trusted to enforce it.
+The intended booking and direct-payment flow is described in [Booking Flow Design](docs/booking-flow-design.md). GameOn does not collect, hold, or transfer player payments.
 
-1. A player selects a venue, date, and slot and sees the total and cancellation terms.
-2. A trusted server operation atomically checks availability and creates a short-lived hold for the relevant resource and time. The hold has a server-defined expiry.
-3. The player starts payment using a payment order created by the server.
-4. The server verifies payment using the provider's trusted server-side mechanisms and confirms the booking only when the payment and hold are valid.
-5. The app displays the confirmed booking, and the system sends a confirmation notification.
-6. Failed, abandoned, or expired holds become available again. Late payments and payment/booking mismatches enter a reconciliation or refund process rather than silently confirming an invalid booking.
+These are product rules for the proposed booking flow; implementation of this flow has not started.
+
+1. A venue and each 30-minute timeslot have one unique slot key (`venueId + timeslot`). A booking attempt also receives its own identifier so a later attempt can be recorded separately.
+2. Creating a booking holds the slot for 30 minutes. The payment link is available for those same 30 minutes. At expiry, the slot is released even if a GPay screenshot is awaiting manual verification.
+3. Players pay the venue directly. GameOn does not collect, hold, or transfer payment funds.
+4. For direct GPay payments, the player submits a screenshot in the app. A GameOn agent contacts the venue and manually verifies the case; a screenshot alone does not count as verification.
+5. If payment is verified after the hold expires and the slot has been taken, the agent looks for an alternate slot. If none is available, the venue refunds the player. If the refund is not completed, the agent ensures the paid amount is credited against the player's next booking.
+6. If an agent cannot reach the venue, the agent makes three attempts. After three unsuccessful attempts, the booking is marked not booked and the player is offered the option to try again later or choose another ground. Any reported payment remains part of the recorded case for follow-up.
+7. GameOn coordinates refunds and records the outcome; the venue sends the refund.
+8. Venue owners are contacted monthly about price changes. A changed price applies only to new bookings; the price is fixed and recorded when a booking is created.
+9. If a player has not read or acknowledged a booking decision in the app within four hours, send an SMS.
+10. Admin agents use the admin portal to add grounds and manage booking/payment disputes. Booking, payment evidence, agent contact attempts, decisions, refund/credit outcomes, and other case actions are recorded and accessible only to authorized agents.
+
+Owner identity is associated with a client ID. The current process supports one mobile number per account. A future owner-submitted form will declare multiple numbers associated with an account; that flow is not yet defined.
 
 ### Invariants to design and test
 
-- Two confirmed bookings or active holds must never overlap for the same playing resource. Slot duration and granularity must be defined so the database transaction can enforce this even when requests arrive concurrently.
-- Hold expiry and availability are determined using trusted server time; cleanup delays must not make an expired hold appear permanently unavailable.
-- Payment callbacks, retries, and notification delivery must be idempotent. Verify callback signatures where the provider supports them.
+- A venue's 30-minute timeslot can have at most one active booking/hold. Booking attempts have separate identifiers from the unique slot key.
+- Hold expiry is measured from booking creation using trusted server time; cleanup delays must not make an expired slot appear permanently unavailable.
+- Payment-link expiry and slot-hold expiry are both 30 minutes from booking creation. Payment evidence submitted before expiry does not extend the hold.
 - Store venue time zone and use unambiguous timestamps; account for date boundaries and daylight-saving changes where applicable.
-- Cancellation, refund, and owner-initiated closure rules must be explicit, including who pays fees and how exceptions are handled.
+- GameOn agents record payment evidence and dispute actions with access restricted to authorized agents. The evidence retention period still needs to be set.
+- Refunds are coordinated by GameOn but sent by the venue. If a verified payment cannot be refunded, credit the amount against the player's next booking.
 - Owners must not be able to block a time that conflicts with an existing booking without an explicit resolution workflow.
-- Payment status and booking status are separate; keep an auditable record of important transitions.
+- Payment status and booking status are separate; keep an auditable record of important transitions, including agent contact attempts and resolution.
 
 Before implementation, validate that the chosen Firestore data model and transaction strategy enforce these invariants at the expected booking volume. Do not rely on a query followed by a separate write to prevent overlapping bookings.
 
@@ -91,14 +102,15 @@ Before implementation, validate that the chosen Firestore data model and transac
 
 Refine these entities during technical design; this is conceptual rather than a database schema.
 
-- **User:** identity, contact details, role, and account status.
+- **User:** identity, client ID where applicable, contact details, role, and account status. Owner mobile-number declarations need a future onboarding form; currently one number is supported.
 - **Venue:** owner, name, location and time zone, photos, facilities, sports, policies, and approval status.
 - **Playing resource:** a bookable turf or court within a venue.
 - **Availability:** operating hours, slot configuration, pricing, and blocked periods for a playing resource.
-- **Hold:** player, resource, time interval, expiry, and state.
-- **Booking:** player, resource, time interval, price snapshot, policy snapshot, and booking state.
-- **Payment:** provider reference, amount, currency, payment state, and refund records.
-- **Audit event:** actor, action, affected record, and timestamp for important operations.
+- **Slot:** unique venue and 30-minute timeslot key, with active hold/booking state.
+- **Booking:** unique booking-attempt identifier, player, venue, timeslot, 30-minute expiry, price snapshot, and booking state.
+- **Payment evidence:** screenshot and relevant payment details linked to the booking, plus manual verification outcome. Restrict access to authorized agents; retention duration remains to be decided.
+- **Dispute/refund case:** payment amount, contact attempts, alternate-slot offer, refund or next-booking credit outcome, and case status.
+- **Audit event:** actor, action, affected record, and timestamp for booking, payment, agent, and administrative actions.
 
 ## 6. Figma Design Plan
 
@@ -112,9 +124,9 @@ Refine these entities during technical design; this is conceptual rather than a 
 2. Home, search, filters, and turf listing.
 3. Turf details, photos, facilities, location, price, and policies.
 4. Date and slot selection.
-5. Booking review and payment.
-6. Booking confirmation, booking history, and booking details.
-7. Cancellation and refund status.
+5. Booking request, venue decision, and direct-to-venue payment instructions.
+6. Payment link and its 30-minute expiry, GPay screenshot submission, agent verification status, booking history, and booking details.
+7. Cancellation and payment-dispute guidance.
 8. Profile and account settings.
 
 ### Owner and admin screens
@@ -123,14 +135,14 @@ Refine these entities during technical design; this is conceptual rather than a 
 2. Venue details, photos, pricing, and operating hours.
 3. Availability calendar and blocked times.
 4. Bookings list and booking details.
-5. Admin approval and issue-resolution views.
+5. Admin ground management, booking operations, agent verification, and dispute/refund coordination views.
 
 ### Design handoff checklist
 
 - Define color, typography, spacing, and reusable components in Figma.
 - Show loading, empty, error, offline, and permission-denied states where relevant.
 - Design available, selected, unavailable, and temporarily held slot states.
-- Include payment failure, expired hold, cancellation, and refund states.
+- Include venue decline, payment not received, expired hold, cancellation, and payment-dispute states.
 - Check readable contrast, touch targets, text scaling, and accessibility labels.
 - Review layouts across representative Android screen sizes and dashboard viewport sizes.
 - Link key screens into a prototype and test the booking journey with prospective players and owners.
@@ -139,7 +151,7 @@ Refine these entities during technical design; this is conceptual rather than a 
 
 ### Phase 1: Product decisions and validation
 
-- Confirm launch cities, revenue model, cancellation rules, and payment/payout flow.
+- Confirm launch cities, revenue model, direct-payment terms, and remaining cancellation/refund policies.
 - Interview prospective players and turf owners; validate their main needs.
 - Identify pilot venues and define success measures.
 - Prototype the booking journey in Figma and review it with users.
@@ -165,9 +177,9 @@ Refine these entities during technical design; this is conceptual rather than a 
 
 ### Phase 4: Booking and payments
 
-- Implement atomic holds, booking state transitions, and expiry handling.
-- Integrate payment creation, verification, callbacks, reconciliation, and refunds as required.
-- Add booking confirmation, history, cancellation, and notifications.
+- Implement atomic unique 30-minute slot holds, booking state transitions, and expiry handling.
+- Implement payment-link expiry, GPay screenshot submission, agent verification and contact-attempt tracking, and evidence access controls.
+- Add admin ground management, dispute handling, venue-coordinated refunds/next-booking credits, booking history, and notifications including the four-hour SMS fallback.
 - Test concurrent booking attempts, payment retries, and failure recovery.
 
 **Exit:** A player can complete a test booking without double booking the same resource.
@@ -183,9 +195,9 @@ Refine these entities during technical design; this is conceptual rather than a 
 
 ## 8. Testing And Operations
 
-- Unit test pricing, availability, booking transitions, and cancellation rules.
-- Integration test authentication, Firestore security rules, transactions, payment verification, and callbacks.
-- Run concurrent booking tests and cover expired holds, late payments, duplicate callbacks, refunds, and owner closures.
+- Unit test pricing snapshots, unique 30-minute slot availability, booking transitions, and expiry rules.
+- Integration test authentication, role-restricted agent access, transactions, payment evidence, SMS fallback, and admin actions.
+- Run concurrent booking tests and cover expired holds, late GPay verification, three failed venue contact attempts, alternate slots, refunds/credits, disputes, and owner closures.
 - Test Android UI flows on multiple screen sizes and network conditions, including accessibility checks.
 - Keep payment credentials and privileged operations on the server; use least-privilege roles and protect personal data.
 - Define backups, retention, incident response, and manual reconciliation procedures before launch.
@@ -202,8 +214,14 @@ Agree targets before the pilot. Useful measures include completed bookings, book
 | Launch market | India; Kolkata; INR; English. |
 | Business model | Marketplace for independent owners, with multiple turfs potentially listed. How is revenue earned? |
 | Mobile platforms | Android initially; iOS is not currently planned. |
-| Payments and payouts | Which provider, payment methods, commissions, and owner payout flow will be used in India? |
-| Booking rules | What are the slot durations, hold duration, booking window, and pricing rules? |
+| Payments and payouts | Venue is paid directly; GameOn coordinates disputes/refunds and the venue sends refunds. Revenue model and cancellation policy remain open. |
+| Booking rules | A venue-timeslot is unique in 30-minute increments; the slot and payment link expire 30 minutes after booking. Late verified payment: alternate slot, otherwise venue refund; if refund is not completed, credit the amount against the next booking. |
+| Booking confirmation | How payment-link settlement is detected and whether venue approval is separately required remain open. Late payment after expiry when the slot is still available also needs a rule. |
+| Pricing | Owners are contacted monthly about price changes; changes apply to new bookings only, with the booking-time price retained. |
+| Agent operations | Agents make three attempts to reach a venue; if unsuccessful, mark not booked and offer retry later or another ground. Payment/dispute actions are recorded; timing between attempts remains to be set. |
+| Owner identity | Owner access is associated with a client ID; currently one mobile number is supported. A future declaration form for multiple numbers is planned. |
+| Notifications | Send SMS when a player has not read/acknowledged a booking decision in the app within four hours. |
+| Evidence | Access limited to authorized agents; retention duration remains to be decided. |
 | Cancellations | Who can cancel, when are refunds allowed, and who absorbs fees? |
 | Sign-in | Which methods are required, and how will users delete their accounts? |
 | Owner operations | Can owners onboard directly, and who approves venues or resolves conflicts? |
@@ -212,8 +230,8 @@ Agree targets before the pilot. Useful measures include completed bookings, book
 
 ## 11. Immediate Next Steps
 
-1. Select launch cities and confirm the revenue model, payment provider, and owner payout flow.
-2. Define booking, payment, payout, and cancellation policies with prospective owners.
+1. Select launch cities and confirm the revenue model and remaining direct-payment/cancellation policies.
+2. Define evidence retention and the owner multiple-number declaration flow with prospective owners.
 3. Design and prototype the player booking journey in Figma, including failure states.
 4. Review the prototype with potential users and select pilot venues.
 5. Turn the agreed MVP and booking invariants into implementation tasks and test cases.
